@@ -6,7 +6,7 @@
 # Click when visible -> send them back to the background special workspace.
 
 get_addrs() {
-    hyprctl clients -j | python3 -c "import json,sys; [print(c['address']) for c in json.load(sys.stdin) if c['class']=='obsidian']"
+    hyprctl clients -j | python3 -c "import json,sys; [print(c['address']) for c in json.load(sys.stdin) if 'obsidian' in c['class'].lower()]"
 }
 
 mapfile -t addrs < <(get_addrs)
@@ -29,7 +29,7 @@ fi
 active=$(hyprctl activeworkspace -j | python3 -c "import json,sys; print(json.load(sys.stdin)['name'])")
 
 # Is any Obsidian window currently on a NON-special workspace (i.e. visible)?
-visible=$(hyprctl clients -j | python3 -c "import json,sys; print('yes' if any(c['class']=='obsidian' and not c['workspace']['name'].startswith('special') for c in json.load(sys.stdin)) else 'no')")
+visible=$(hyprctl clients -j | python3 -c "import json,sys; print('yes' if any('obsidian' in c['class'].lower() and not c['workspace']['name'].startswith('special') for c in json.load(sys.stdin)) else 'no')")
 
 if [ "$visible" = "yes" ]; then
     # minimize: park every Obsidian window back on the special workspace
@@ -42,7 +42,7 @@ else
         hyprctl dispatch movetoworkspacesilent "$active,address:$a"
     done
     main=$(hyprctl clients -j | python3 -c "import json,sys
-w=[c for c in json.load(sys.stdin) if c['class']=='obsidian']
+w=[c for c in json.load(sys.stdin) if 'obsidian' in c['class'].lower()]
 w.sort(key=lambda c: ('Obsidian'==c['title'], c['title']))  # prefer the vault window over the bare 'Obsidian' helper
 print(w[0]['address'] if w else '')")
     [ -n "$main" ] && hyprctl dispatch focuswindow "address:$main"

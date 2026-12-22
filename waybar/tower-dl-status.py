@@ -4,9 +4,12 @@
 Same cache contract as tower-mc-status.py — no inline SSH on the bar path.
 Colour semantics, strongest signal first:
   red    exit IP is not Mullvad, or gluetun is down  → traffic is unprotected
-  yellow stale namespace / watchdog unhappy / a hardening setting flipped
+  yellow something is actually wrong: stale namespace, watchdog unhappy, a container down
   cyan   protected and actively downloading
   green  protected and idle
+
+Hardening posture (DHT/PeX on) is informational only — shown in the tooltip, never
+drives the color. It's a privacy toggle, not a malfunction.
 """
 import json
 import os
@@ -28,7 +31,6 @@ cont = dl.get('containers') or {}
 running = {c: v.get('status') == 'running' for c, v in cont.items()}
 tor = dl.get('torrents') or {}
 stale = dl.get('stale') or []
-unhardened = dl.get('unhardened') or []
 wd = dl.get('watchdog') or {}
 down, total, speed = tor.get('downloading', 0), tor.get('total', 0), tor.get('speed', 0)
 
@@ -47,8 +49,6 @@ else:
         warn.append(f"watchdog {wd['state']}")
     if wd.get('timer') != 'active':
         warn.append('watchdog timer inactive')
-    if unhardened:
-        warn.append('hardening off: ' + ', '.join(unhardened))
     stopped = [c for c, up in running.items() if not up]
     if stopped:
         warn.append('not running: ' + ', '.join(stopped))

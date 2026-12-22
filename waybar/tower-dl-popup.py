@@ -40,8 +40,6 @@ def warnings_of(dl):
         w.append('watchdog timer inactive')
     elif wd.get('state') and wd['state'] != 'OK':
         w.append(f"watchdog {wd['state']}")
-    if dl.get('unhardened'):
-        w.append('hardening off: ' + ', '.join(dl['unhardened']))
     down = [c for c in CONTAINERS
             if (dl.get('containers') or {}).get(c, {}).get('status') != 'running']
     if down and (dl.get('containers') or {}).get('gluetun', {}).get('status') == 'running':
@@ -219,8 +217,7 @@ class DlPopup(Gtk.Window):
             add(ui.row('last check', f"{wd['state']}  {when}",
                        'v-ok' if wd['state'] == 'OK' else 'v-bad'))
         unh = dl.get('unhardened') or []
-        add(ui.row('hardening', 'all on' if not unh else 'off: ' + ', '.join(unh),
-                   'v-ok' if not unh else 'v-warn'))
+        add(ui.row('hardening', 'all on' if not unh else 'off: ' + ', '.join(unh)))
 
         add(ui.section('Disk'))
         disk = dl.get('disk') or {}
