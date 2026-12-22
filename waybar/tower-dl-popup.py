@@ -40,6 +40,8 @@ def warnings_of(dl):
         w.append('watchdog timer inactive')
     elif wd.get('state') and wd['state'] != 'OK':
         w.append(f"watchdog {wd['state']}")
+    if (dl.get('torrents') or {}).get('auth') is False:
+        w.append('qB auth failed')
     down = [c for c in CONTAINERS
             if (dl.get('containers') or {}).get(c, {}).get('status') != 'running']
     if down and (dl.get('containers') or {}).get('gluetun', {}).get('status') == 'running':
