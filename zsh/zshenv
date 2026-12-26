@@ -70,3 +70,8 @@ export SUDO_ASKPASS="$HOME/.local/bin/sudo-askpass"
 export SSH_ASKPASS="$HOME/.local/bin/ssh-askpass-rofi"
 
 [[ -f ~/.config/ynab/.env ]] && source ~/.config/ynab/.env
+
+# Default editor — EDITOR was unset, so `$EDITOR <file>` expanded to a bare
+# path and zsh tried to execute it ("permission denied"). Set 2026-12-26.
+export EDITOR=nvim
+export VISUAL=nvim

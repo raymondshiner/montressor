@@ -11,3 +11,5 @@
 	path = ~/montressor/git/gitconfig-business
 [includeIf "gitdir:~/src/shinersolutions/"]
 	path = ~/montressor/git/gitconfig-business
+[safe]
+	directory = *
