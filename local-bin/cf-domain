@@ -48,6 +48,7 @@ cf-domain — Cloudflare domain & DNS helper
 
   cf-domain attach <pages-project> <hostname>   attach custom domain + ensure CNAME
   cf-domain detach <pages-project> <hostname>   remove custom domain + its CNAME
+  cf-domain dns-clear <hostname>                remove stale A/AAAA/CNAME records for a host
   cf-domain zone-add <domain>                   add a zone to this account (free plan)
   cf-domain zones                               list zones in this account
   cf-domain domains <pages-project>             list a project's custom domains
@@ -68,9 +69,11 @@ case "$cmd" in
     [ -n "$target" ] || { echo "could not resolve pages.dev host for $proj" >&2; exit 1; }
     # Pages does not always create the record, and a wrong target yields a
     # cross-account CNAME (error 1014), so converge the record on $target.
+    # Filter by TYPE as well as name: an apex often carries CAA/MX/TXT records,
+    # and matching on name alone will happily overwrite one of those.
     rec=$(cf GET "/zones/$zone/dns_records?name=$host")
-    rid=$(jq -r '.result[0].id // empty' <<<"$rec")
-    cur=$(jq -r '.result[0].content // empty' <<<"$rec")
+    rid=$(jq -r '[.result[] | select(.type|IN("A","AAAA","CNAME"))][0].id // empty' <<<"$rec")
+    cur=$(jq -r '[.result[] | select(.type|IN("A","AAAA","CNAME"))][0].content // empty' <<<"$rec")
     body="{\"type\":\"CNAME\",\"name\":\"$host\",\"content\":\"$target\",\"proxied\":true}"
     if [ -z "$rid" ]; then
       echo -n "dns: create CNAME $host -> $target : "
@@ -94,6 +97,22 @@ case "$cmd" in
       cf DELETE "/zones/$zone/dns_records/$rec" \
         | jq -r 'if .success then "OK" else (.errors|tostring) end'
     fi
+    ;;
+  dns-clear)
+    # Remove every A/AAAA/CNAME record for a hostname. Used to clear stale or
+    # conflicting records before attaching a host somewhere new. Leaves CAA,
+    # MX and TXT alone.
+    host=${1:?hostname}
+    zone=$(zone_id "$(apex_of "$host")")
+    ids=$(cf GET "/zones/$zone/dns_records?per_page=100" \
+      | jq -r --arg h "$host" '.result[] | select(.name==$h and (.type|IN("A","AAAA","CNAME"))) | "\(.id) \(.type) \(.content)"')
+    [ -n "$ids" ] || { echo "no A/AAAA/CNAME records for $host"; exit 0; }
+    while read -r id type content; do
+      [ -n "$id" ] || continue
+      echo -n "delete $type $host -> $content : "
+      cf DELETE "/zones/$zone/dns_records/$id" \
+        | jq -r 'if .success then "OK" else (.errors|tostring) end'
+    done <<<"$ids"
     ;;
   zone-add)
     dom=${1:?domain}; acct=$(account_id)
