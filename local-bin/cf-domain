@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# Cloudflare domain/DNS helper — narrow by design.
+#
+# Exists because `wrangler` has no `pages domain` subcommand, so attaching a
+# custom domain is API-only. Scoped to domain + DNS lifecycle so it can be
+# allowlisted without granting blanket curl access.
+#
+# Reads CLOUDFLARE_API_TOKEN from the environment (sourced per profile by the
+# jarvis bin). Never prints the token. No secrets live in this file.
+set -euo pipefail
+
+API=https://api.cloudflare.com/client/v4
+: "${CLOUDFLARE_API_TOKEN:?CLOUDFLARE_API_TOKEN not set — launch via jarvis so the profile env is sourced}"
+
+cf() { # cf METHOD PATH [JSON]
+  local m=$1 p=$2 body=${3:-}
+  if [ -n "$body" ]; then
+    curl -sS -m 30 -X "$m" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+      -H 'Content-Type: application/json' --data "$body" "$API$p"
+  else
+    curl -sS -m 30 -X "$m" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$API$p"
+  fi
+}
+
+jq_ok() { jq -e '.success' >/dev/null 2>&1; }
+
+account_id() { cf GET /accounts | jq -r '.result[0].id'; }
+
+project_host() { # project_host <account> <project> -> real <name>.pages.dev
+  cf GET "/accounts/$1/pages/projects/$2" | jq -r '.result.subdomain // empty'
+}
+
+zone_id() { # zone_id <domain>
+  local z; z=$(cf GET "/zones?name=$1" | jq -r '.result[0].id // empty')
+  [ -n "$z" ] || { echo "zone not found in this account: $1" >&2; return 1; }
+  echo "$z"
+}
+
+apex_of() { # strip leftmost label until two remain
+  local h=$1
+  while [ "$(grep -o '\.' <<<"$h" | wc -l)" -gt 1 ]; do h=${h#*.}; done
+  echo "$h"
+}
+
+usage() {
+  cat <<'U'
+cf-domain — Cloudflare domain & DNS helper
+
+  cf-domain attach <pages-project> <hostname>   attach custom domain + ensure CNAME
+  cf-domain detach <pages-project> <hostname>   remove custom domain + its CNAME
+  cf-domain zone-add <domain>                   add a zone to this account (free plan)
+  cf-domain zones                               list zones in this account
+  cf-domain domains <pages-project>             list a project's custom domains
+U
+}
+
+cmd=${1:-}; shift || true
+case "$cmd" in
+  attach)
+    proj=${1:?project}; host=${2:?hostname}
+    acct=$(account_id); zone=$(zone_id "$(apex_of "$host")")
+    echo -n "attach $host -> pages/$proj : "
+    out=$(cf POST "/accounts/$acct/pages/projects/$proj/domains" "{\"name\":\"$host\"}")
+    if jq_ok <<<"$out"; then echo OK; else
+      echo "$out" | jq -c '.errors'
+    fi
+    target=$(project_host "$acct" "$proj")
+    [ -n "$target" ] || { echo "could not resolve pages.dev host for $proj" >&2; exit 1; }
+    # Pages does not always create the record, and a wrong target yields a
+    # cross-account CNAME (error 1014), so converge the record on $target.
+    rec=$(cf GET "/zones/$zone/dns_records?name=$host")
+    rid=$(jq -r '.result[0].id // empty' <<<"$rec")
+    cur=$(jq -r '.result[0].content // empty' <<<"$rec")
+    body="{\"type\":\"CNAME\",\"name\":\"$host\",\"content\":\"$target\",\"proxied\":true}"
+    if [ -z "$rid" ]; then
+      echo -n "dns: create CNAME $host -> $target : "
+      cf POST "/zones/$zone/dns_records" "$body" | jq -r 'if .success then "OK" else (.errors|tostring) end'
+    elif [ "$cur" != "$target" ]; then
+      echo -n "dns: repoint $host $cur -> $target : "
+      cf PUT "/zones/$zone/dns_records/$rid" "$body" | jq -r 'if .success then "OK" else (.errors|tostring) end'
+    else
+      echo "dns: already -> $target"
+    fi
+    ;;
+  detach)
+    proj=${1:?project}; host=${2:?hostname}
+    acct=$(account_id); zone=$(zone_id "$(apex_of "$host")")
+    echo -n "detach $host : "
+    cf DELETE "/accounts/$acct/pages/projects/$proj/domains/$host" \
+      | jq -r 'if .success then "OK" else (.errors|tostring) end'
+    rec=$(cf GET "/zones/$zone/dns_records?name=$host" | jq -r '.result[0].id // empty')
+    if [ -n "$rec" ]; then
+      echo -n "dns: delete $host : "
+      cf DELETE "/zones/$zone/dns_records/$rec" \
+        | jq -r 'if .success then "OK" else (.errors|tostring) end'
+    fi
+    ;;
+  zone-add)
+    dom=${1:?domain}; acct=$(account_id)
+    echo -n "zone-add $dom : "
+    cf POST /zones "{\"name\":\"$dom\",\"account\":{\"id\":\"$acct\"},\"type\":\"full\"}" \
+      | jq -r 'if .success then "OK (pending nameservers)" else (.errors|tostring) end'
+    ;;
+  zones)
+    cf GET "/zones?per_page=50" | jq -r '.result[] | "\(.name)\t\(.status)"' | column -t
+    ;;
+  domains)
+    proj=${1:?project}; acct=$(account_id)
+    cf GET "/accounts/$acct/pages/projects/$proj/domains" \
+      | jq -r '.result[]? | "\(.name)\t\(.status // "-")"' | column -t
+    ;;
+  ''|-h|--help|help) usage ;;
+  *) echo "unknown command: $cmd" >&2; usage >&2; exit 1 ;;
+esac
